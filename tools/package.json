@@ -1,0 +1,9 @@
+{
+  "name": "msum-wowy-tools",
+  "private": true,
+  "type": "module",
+  "description": "Adds new MSU Moorhead games to data.json (run by .github/workflows/site.yml)",
+  "dependencies": {
+    "jsdom": "31.3.0"
+  }
+}

@@ -1,0 +1,75 @@
+name: Update and publish site
+
+on:
+  # Every morning: add any MSUM game finished since the last run, then publish.
+  schedule:
+    - cron: '23 11 * * *'   # 11:23 UTC = 5:23 a.m. in Moorhead (6:23 when daylight time starts)
+  # Run it by hand from the Actions tab (tick "Test only" to check without saving).
+  workflow_dispatch:
+    inputs:
+      check_only:
+        description: 'Test only: re-read the newest game already on the site and compare it with its box score (saves nothing)'
+        type: boolean
+        default: false
+  # Files you upload yourself (a new data.json from Admin, a new index.html) get published too.
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.save.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci --prefix tools --no-audit --no-fund
+      - name: Add new games from msumdragons.com
+        run: node tools/update.mjs
+        env:
+          WOWY_PASS: ${{ secrets.WOWY_PASS }}
+          CHECK_ONLY: ${{ inputs.check_only }}
+      - name: Save data.json
+        id: save
+        if: ${{ !cancelled() }}
+        run: |
+          if git diff --quiet -- data.json; then echo "data.json unchanged"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data.json
+          git commit -m "Add new games from msumdragons.com"
+          git pull --rebase
+          git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: update
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.update.outputs.changed == 'true') }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}   # the branch tip, including data.json saved by the update job
+      - name: Collect the site files
+        run: mkdir _site && cp index.html data.json _site/
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5
